@@ -38,6 +38,9 @@ public class LineBasedFrameDecoder extends FrameDecoder {
     private boolean discarding;
     private int discardedBytes;
 
+    /** Last scan position, relative to the reader index. */
+    private int offset;
+
     /**
      * Creates a new decoder.
      * @param maxLength  the maximum length of the decoded frame.
@@ -102,6 +105,7 @@ public class LineBasedFrameDecoder extends FrameDecoder {
                     discardedBytes = length;
                     buffer.readerIndex(buffer.writerIndex());
                     discarding = true;
+                    offset = 0;
                     if (failFast) {
                         fail(ctx, "over " + discardedBytes);
                     }
@@ -121,6 +125,8 @@ public class LineBasedFrameDecoder extends FrameDecoder {
             } else {
                 discardedBytes = buffer.readableBytes();
                 buffer.readerIndex(buffer.writerIndex());
+                // We skip everything in the buffer, we need to set the offset to 0 again.
+                offset = 0;
             }
             return null;
         }
@@ -141,16 +147,19 @@ public class LineBasedFrameDecoder extends FrameDecoder {
      * Returns the index in the buffer of the end of line found.
      * Returns -1 if no end of line was found in the buffer.
      */
-    private static int findEndOfLine(final ChannelBuffer buffer) {
+    private int findEndOfLine(final ChannelBuffer buffer) {
         final int n = buffer.writerIndex();
-        for (int i = buffer.readerIndex(); i < n; i ++) {
-            final byte b = buffer.getByte(i);
-            if (b == '\n') {
+        // Resume where the previous call stopped instead of rescanning from the reader index.
+        for (int i = buffer.readerIndex() + offset; i < n; i ++) {
+            if (buffer.getByte(i) == '\n') {
+                offset = 0;
+                if (i > buffer.readerIndex() && buffer.getByte(i - 1) == '\r') {
+                    return i - 1;  // \r\n
+                }
                 return i;
-            } else if (b == '\r' && i < n - 1 && buffer.getByte(i + 1) == '\n') {
-                return i;  // \r\n
             }
         }
+        offset = buffer.readableBytes();
         return -1;  // Not found.
     }
 }
